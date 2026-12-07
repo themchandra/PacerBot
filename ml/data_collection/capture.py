@@ -1,9 +1,13 @@
 # capture.py
 # This program will collect track image/video data for use in training
 
+from datetime import datetime
+
 import cv2
 
-pipeline = (
+# GStreamer pipeline for the IMX219 camera on the Radxa Zero 3W.
+# Captures 640x480 NV12 frames and converts them to BGR for OpenCV.
+PIPELINE = (
     "v4l2src device=/dev/video0 ! "
     "video/x-raw,format=NV12,width=640,height=480 ! "
     "videoconvert ! "
@@ -11,15 +15,60 @@ pipeline = (
     "appsink"
 )
 
-# Open an instance of the camera stream
-cap = cv2.VideoCapture(pipeline, cv2.CAP_GSTREAMER)
-print(cap.isOpened())
+# Number of frames to discard during camera warm-up.
+WARMUP_FRAMES = 30
 
-ret, frame = cap.read()
+def open_camera():
+    """Initialize the camera and return a handle to the camera stream."""
 
-if ret:
-    cv2.imwrite("frame.jpg", frame)
-else:
-    print("failed to capture frame")
+    # Open the camera stream
+    cap = cv2.VideoCapture(PIPELINE, cv2.CAP_GSTREAMER)
 
-cap.release()
+    # Verify successful initialization
+    if not cap.isOpened():
+        cap.release()
+        raise RuntimeError("Failed to Open the camera stream")
+    
+    # Allow the camera exposure to stabilize
+    for _ in range(WARMUP_FRAMES):
+        success = cap.grab()
+        if not success:
+            cap.release()
+            raise RuntimeError("Failed to capture warm-up frame")
+
+    return cap
+
+def capture_image(cap, filename=None):
+    """Capture and save an image from an open camera stream.
+
+    Args:
+        cap: An initialized cv2.VideoCapture instance.
+        filename: Path to the output image.
+    """
+
+    success, frame = cap.read()
+
+    if not success:
+        raise RuntimeError("Failed to capture frame")
+
+    if filename is None:
+        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+        filename = f"frame_{timestamp}.jpg"
+
+    if not cv2.imwrite(filename, frame):
+        raise RuntimeError("Failed to save image")
+
+    print(f"Image saved to {filename}")
+
+
+def main():
+    cap = open_camera()
+
+    try:
+        capture_image(cap)
+    finally:
+        cap.release()
+
+
+if __name__ == "__main__":
+    main()
