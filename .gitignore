@@ -20,6 +20,7 @@ web/api/venv/
 venv/
 __pycache__/
 *.py[cod]
+ml/data_collection/captures/
 
 # Node
 node_modules/

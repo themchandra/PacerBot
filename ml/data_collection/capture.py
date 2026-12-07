@@ -2,6 +2,7 @@
 # This program will collect track image/video data for use in training
 
 from datetime import datetime
+from pathlib import Path
 
 import cv2
 
@@ -17,6 +18,9 @@ PIPELINE = (
 
 # Number of frames to discard during camera warm-up.
 WARMUP_FRAMES = 30
+
+# Directory for captured images and videos.
+CAPTURE_DIR = Path(__file__).resolve().parent / "captures"
 
 def open_camera():
     """Initialize the camera and return a handle to the camera stream."""
@@ -43,7 +47,8 @@ def capture_image(cap, filename=None):
 
     Args:
         cap: An initialized cv2.VideoCapture instance.
-        filename: Path to the output image.
+        filename: Output path. If None, save a timestamped image
+            in CAPTURE_DIR.
     """
 
     success, frame = cap.read()
@@ -52,10 +57,11 @@ def capture_image(cap, filename=None):
         raise RuntimeError("Failed to capture frame")
 
     if filename is None:
+        CAPTURE_DIR.mkdir(parents=True, exist_ok=True)
         timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-        filename = f"frame_{timestamp}.jpg"
+        filename = CAPTURE_DIR / f"frame_{timestamp}.jpg"
 
-    if not cv2.imwrite(filename, frame):
+    if not cv2.imwrite(str(filename), frame):
         raise RuntimeError("Failed to save image")
 
     print(f"Image saved to {filename}")
