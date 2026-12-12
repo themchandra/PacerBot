@@ -2,7 +2,7 @@
  * @file control_loop.cpp
  * @brief Control loop that drives PIDController.
  * @author Hayden Mai
- * @date Sep-01-2026
+ * @date Dec-11-2026
  */
 
 #include "app/control_loop.h"
@@ -98,10 +98,7 @@ namespace app {
     }
 
 
-    void ControlLoop::set_esc_pulse_us(uint16_t pulse_us)
-    {
-        esc_.set_pulse_us(pulse_us);
-    }
+    void ControlLoop::set_esc_pulse_us(uint16_t pulse_us) { esc_.set_pulse_us(pulse_us); }
 
 
     void ControlLoop::set_manual_ctl(uint8_t mctl_data)
@@ -110,17 +107,15 @@ namespace app {
             = mctl_data & (uart::CMD_MCTL_FORWARD | uart::CMD_MCTL_REVERSE);
         const uint8_t direction_mask
             = mctl_data & (uart::CMD_MCTL_LEFT | uart::CMD_MCTL_RIGHT);
-        
+
         uint16_t esc_pulse_us = hal::ESC::NEUTRAL_US;
-
         if (speed_mask == uart::CMD_MCTL_FORWARD) {
-             esc_pulse_us = 1600;
-
+            esc_pulse_us = 1600;
         } else if (speed_mask == uart::CMD_MCTL_REVERSE) {
-            esc_pulse_us = 1450;
+            esc_pulse_us = 1412;
         }
-        uint16_t servo_pulse_us = 1500;
 
+        uint16_t servo_pulse_us = hal::Servo::CENTER_US;
         if (direction_mask == uart::CMD_MCTL_LEFT) {
             servo_pulse_us = 1700;
         } else if (direction_mask == uart::CMD_MCTL_RIGHT) {

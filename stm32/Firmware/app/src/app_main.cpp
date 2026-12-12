@@ -2,7 +2,7 @@
  * @file app_main.cpp
  * @brief Initialize modules needed. Should be called from Core/main.c
  * @author Hayden Mai
- * @date Jul-30-2026
+ * @date Dec-11-2026
  */
 
 #include "app/app_main.h"
@@ -40,11 +40,6 @@ extern "C" void app_main(void)
     uart::manager::start();
     cmd_manager.start();
     //control_loop.start();
-
-
-    
-    
-
 
     // Main 'idle' loop
     while (true) {
