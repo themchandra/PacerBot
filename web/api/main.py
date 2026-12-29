@@ -1,135 +1,87 @@
-"""FastAPI entry point for the PacerBot web API.
-
-Responsibilities:
-- Expose HTTP endpoints for the React frontend.
-- Validate incoming requests using Pydantic models.
-- Forward commands to the RobotController over IPC.
-- Return controller responses to the frontend.
-
-This module intentionally contains no robot control logic.
-"""
-
-from contextlib import asynccontextmanager
+"""HTTP adapter for the local PacerBot simulator."""
 import os
+from pathlib import Path
 
 from dotenv import load_dotenv
-from fastapi import FastAPI
-from fastapi import HTTPException
-from fastapi.middleware.cors import CORSMiddleware
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import JSONResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import ValidationError
+from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from controller_client import make_controller
-from controller_client import RobotControllerClientError
+from controller_client import ControllerRejected, RobotControllerClientError, make_controller
 from models import APIResponse, PaceRequest, TelemetryResponse
 
 load_dotenv()
-
-# Single IPC client shared by all API routes.
-# Uses MockRobotControllerClient when USE_MOCK_TELEMETRY=true (local dev),
-# otherwise communicates with the RobotController over a Unix Domain Socket.
 controller = make_controller()
+app = FastAPI(title="PacerBot simulation", version="0.2.0")
+app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost", "testserver"])
 
 
-# Perform a startup health check to verify that the RobotController
-# service is reachable before serving requests.
-@asynccontextmanager
-async def lifespan(app: FastAPI):
-    # Check whether the RobotController is available, but don't prevent
-    # the API from starting if the controller is not running yet.
-    try:
-        await controller.get_health()
-        print("RobotController connected")
-    except RobotControllerClientError as exc:
-        print(f"Warning: RobotController unavailable: {exc}")
-
-    yield
+@app.middleware("http")
+async def local_browser(request: Request, call_next):
+    origin = request.headers.get("origin")
+    if request.method == "POST" and origin and origin != f"http://{request.headers['host']}":
+        return JSONResponse({"detail": "Cross-origin command refused"}, status_code=403)
+    response = await call_next(request)
+    if request.url.path.startswith(("/api/", "/health")):
+        response.headers["Cache-Control"] = "no-store"
+    return response
 
 
-app = FastAPI(title="PacerBot Control API", version="0.1.0", lifespan=lifespan)
-
-# Enable CORS so the React frontend can access the API during development.
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
-
-# ---------------------------------------------------------------------
-# Control Endpoints
-# These endpoints validate HTTP requests and forward them to the
-# RobotController. No robot state or control decisions are made here.
-# ---------------------------------------------------------------------
-@app.get("/")
-async def root() -> APIResponse:
-    return APIResponse(success=True, message="PacerBot Control API is running")
+@app.exception_handler(RobotControllerClientError)
+async def controller_error(request: Request, exc: RobotControllerClientError):
+    if isinstance(exc, ControllerRejected):
+        return JSONResponse({"detail": str(exc)}, status_code=409)
+    return JSONResponse({"detail": "Simulator unavailable"}, status_code=503)
 
 
 @app.post("/api/pace/set")
 async def set_pace(request: PaceRequest) -> APIResponse:
-    try:
-        await controller.set_pace(request.pace_kmh)
-    except RobotControllerClientError as exc:
-        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    await controller.set_pace(request.pace_kmh)
     return APIResponse(success=True, message="Pace updated", data={"pace_kmh": request.pace_kmh})
 
 
 @app.post("/api/control/start")
 async def start() -> APIResponse:
-    try:
-        await controller.start()
-    except RobotControllerClientError as exc:
-        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    await controller.start()
     return APIResponse(success=True, message="Started")
 
 
 @app.post("/api/control/stop")
 async def stop() -> APIResponse:
-    try:
-        await controller.stop()
-    except RobotControllerClientError as exc:
-        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    await controller.stop()
     return APIResponse(success=True, message="Stopped")
 
 
 @app.post("/api/control/estop")
 async def estop() -> APIResponse:
-    try:
-        await controller.estop()
-    except RobotControllerClientError as exc:
-        raise HTTPException(status_code=503, detail=str(exc)) from exc
-    return APIResponse(success=True, message="Emergency stop triggered")
+    await controller.estop()
+    return APIResponse(success=True, message="Emergency stop latched")
 
 
 @app.get("/api/telemetry")
 async def telemetry() -> TelemetryResponse:
     try:
-        data = await controller.get_telemetry()
-    except RobotControllerClientError as exc:
-        raise HTTPException(status_code=503, detail=str(exc)) from exc
-
-    try:
-        return TelemetryResponse(**data)
-    except Exception as exc:
-        raise HTTPException(status_code=502, detail=f"Invalid telemetry payload: {exc}") from exc
+        return TelemetryResponse(**await controller.get_telemetry())
+    except ValidationError as exc:
+        raise HTTPException(status_code=502, detail="Invalid telemetry payload") from exc
 
 
 @app.get("/health")
 async def health_check() -> APIResponse:
-    try:
-        data = await controller.get_health()
-        return APIResponse(success=True, message="healthy", data=data)
-    except RobotControllerClientError as exc:
-        return APIResponse(success=False, message="controller_unavailable", data={"error": str(exc)})
+    return APIResponse(success=True, message="healthy", data=await controller.get_health())
 
 
-# Local development entry point.
-# In production, the API can also be started directly with Uvicorn.
+dist = Path(__file__).resolve().parents[1] / "frontend" / "dist"
+if (dist / "index.html").is_file():
+    app.mount("/", StaticFiles(directory=dist, html=True))
+else:
+    @app.get("/")
+    async def root() -> APIResponse:
+        return APIResponse(success=True, message="PacerBot simulation API")
+
+
 if __name__ == "__main__":
     import uvicorn
-
-    host = os.getenv("API_HOST", "0.0.0.0")
-    port = int(os.getenv("API_PORT", "8000"))
-    debug = os.getenv("DEBUG", "true").lower() == "true"
-
-    uvicorn.run("main:app", host=host, port=port, reload=debug, log_level="info")
+    uvicorn.run(app, host="127.0.0.1", port=int(os.getenv("API_PORT", "8000")))

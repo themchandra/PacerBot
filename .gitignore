@@ -25,3 +25,7 @@ ml/data_collection/captures/
 # Node
 node_modules/
 dist/
+
+# Local API settings and Xcode user state
+/web/api/.env
+xcuserdata/

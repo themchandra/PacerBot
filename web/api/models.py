@@ -1,30 +1,28 @@
-"""Pydantic models defining the HTTP request and response schema.
+from typing import Literal, Optional
 
-These models validate incoming requests from the React frontend and
-ensure responses returned by the FastAPI API follow a consistent format.
-"""
-
-from typing import Optional
-
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class PaceRequest(BaseModel):
-    """Request payload for updating the robot's target pace."""
-    pace_kmh: float = Field(..., gt=0)
+    # Simulator input range, independent of any physical motor limits.
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+    pace_kmh: float = Field(strict=True, ge=1, le=30)
 
 
 class APIResponse(BaseModel):
-    """Standard response wrapper returned by control API endpoints."""
     success: bool
     message: str
     data: Optional[dict] = None
 
 
 class TelemetryResponse(BaseModel):
-    """Current robot telemetry returned by the RobotController."""
+    """Speed values use km/h. The Python mock lacks run counters."""
+    model_config = ConfigDict(allow_inf_nan=False)
+    mode: Literal["simulation", "mock"]
+    state: Literal["idle", "ready", "running", "stopped", "emergency_stop"]
     timestamp_ms: int
     current_speed: float
     target_speed: float
     speed_error: float
-    state: str
+    elapsed_s: Optional[float] = Field(default=None, ge=0)
+    distance_m: Optional[float] = Field(default=None, ge=0)

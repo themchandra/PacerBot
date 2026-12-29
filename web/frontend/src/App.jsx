@@ -1,230 +1,271 @@
-import { useState, useEffect } from 'react'
+import { useEffect, useRef, useState } from 'react'
 
-const API_BASE = 'http://localhost:8000'
+
+function clock(seconds) {
+  const value = Math.floor(seconds)
+  return Math.floor(value / 60) + ':' + String(value % 60).padStart(2, '0')
+}
+const pace = (speed) => (speed > 0 ? clock(Math.round(3600 / speed)) : '–:––')
+const states = {
+  idle: 'Idle',
+  ready: 'Ready',
+  running: 'Running',
+  stopped: 'Stopped',
+  emergency_stop: 'E-stop latched',
+}
+
+async function request(url, options) {
+  const res = await fetch(url, {
+    ...options,
+    signal: AbortSignal.timeout(2200),
+  })
+  const data = await res.json()
+  if (!res.ok)
+    throw new Error(
+      typeof data.detail === 'string' ? data.detail : 'Request refused',
+    )
+  return data
+}
+
+function Track({ meters, speed }) {
+  const progress = ((meters ?? 0) % 400) / 400
+  return (
+    <div className="track">
+      <svg viewBox="0 0 360 206" aria-hidden="true">
+        {[7, 15, 23, 31].map((d) => (
+          <rect
+            key={d}
+            x={d}
+            y={d}
+            width={360 - 2 * d}
+            height={206 - 2 * d}
+            rx={103 - d}
+            fill="none"
+            stroke="#3d514f"
+            strokeWidth="1.4"
+          />
+        ))}
+        <path d="M180 5v29" stroke="white" strokeWidth="2" />
+        <path
+          d="M180 19h77a84 84 0 0 1 0 168H103a84 84 0 0 1 0-168Z"
+          pathLength="1"
+          stroke="#caff64"
+          fill="none"
+          strokeLinecap="round"
+          strokeWidth="7"
+          strokeDasharray={progress + ' 1'}
+          opacity={meters == null ? 0 : 1}
+        />
+      </svg>
+      <div>
+        <span>Current pace</span>
+        <strong>{pace(speed)}</strong>min/km
+      </div>
+    </div>
+  )
+}
 
 export default function App() {
-  // ---------------------- State ----------------------
-  // Local UI state for pace, telemetry, status, and timing.
-  const [pace, setPace] = useState("6:00")
-  const [telemetry, setTelemetry] = useState(null)
-  const [status, setStatus] = useState('idle')
-  const [startTime, setStartTime] = useState(null)
+  const [input, setInput] = useState('6:00')
+  const [data, setData] = useState(null)
+  const [connection, setConnection] = useState('Connecting')
+  const [pending, setPending] = useState('')
+  const [message, setMessage] = useState('')
+  const generation = useRef(0)
+  const lastSample = useRef(null)
 
-  // ---------------------- Telemetry Polling ----------------------
-  // Poll `/api/telemetry` at a regular interval (ms defined below).
-  useEffect(() => {
-    const interval = setInterval(async () => {
-      try {
-        const res = await fetch(`${API_BASE}/api/telemetry`)
-        if (res.ok) {
-          const data = await res.json()
-          setTelemetry(data)
-          if (!startTime) {
-            setStartTime(data.timestamp_ms)
-          }
+  async function refresh() {
+    const id = ++generation.current
+    try {
+      const sample = await request('/api/telemetry')
+      if (id !== generation.current) return
+      const previous = lastSample.current
+      if (!previous || sample.timestamp_ms !== previous.timestamp) {
+        lastSample.current = {
+          timestamp: sample.timestamp_ms,
+          received: Date.now(),
         }
-      } catch (err) {
-        console.error('Failed to fetch telemetry:', err)
+      } else if (Date.now() - previous.received > 2000) {
+        setConnection('Stale')
+        setData(null)
+        return
       }
-    }, 500)
-
-    return () => clearInterval(interval)
-  }, [startTime])
-
-  // ---------------------- Pace Conversion ----------------------
-  // Convert pace string "mm:ss" into km/h for the API.
-  const paceToKmh = (paceString) => {
-    const parts = paceString.split(':')
-
-    if (parts.length !== 2) {
-      throw new Error('Pace must be in mm:ss format')
+      setConnection('Connected')
+      setData(sample)
+    } catch {
+      if (id === generation.current) {
+        setConnection('Offline')
+        setData(null)
+      }
     }
+  }
 
-    const minutes = Number(parts[0])
-    const seconds = Number(parts[1])
+  useEffect(() => {
+    let timer,
+      disposed = false
+    async function poll() {
+      await refresh()
+      if (!disposed) timer = setTimeout(poll, 500)
+    }
+    poll()
+    return () => {
+      disposed = true
+      clearTimeout(timer)
+      generation.current++
+    }
+  }, [])
 
+  const commandId = useRef(0)
+  async function command(action) {
+    const set = action === 'pace'
+    const [min, sec] = input.split(':').map(Number)
+    const seconds = min * 60 + sec
     if (
-      !Number.isFinite(minutes) ||
-      !Number.isFinite(seconds) ||
-      minutes <= 0 ||
-      seconds < 0 ||
-      seconds >= 60
+      set &&
+      (!/^\d{1,2}:[0-5]\d$/.test(input) || seconds < 120 || seconds > 3600)
     ) {
-      throw new Error('Invalid pace')
+      setMessage('Use m:ss between 2:00 and 60:00 per km.')
+      return
     }
-
-    const minutesPerKm = minutes + seconds / 60
-    return 60 / minutesPerKm
-  }
-
-  // ---------------------- Pace Formatting ----------------------
-  // Convert a speed in km/h into a pace string formatted as "m:ss".
-  const kmhToPaceString = (kmh) => {
-    if (!Number.isFinite(kmh) || kmh <= 0) return '--:--'
-    // minutes per km
-    const minutesPerKm = 60 / kmh
-    const totalSeconds = Math.round(minutesPerKm * 60)
-    const minutes = Math.floor(totalSeconds / 60)
-    const seconds = totalSeconds % 60
-    return `${minutes}:${String(seconds).padStart(2, '0')}`
-  }
-
-  // ---------------------- Pacing Status ----------------------
-  // Compare current and target speeds (km/h) and return a human-readable status.
-  const pacingStatus = (currentKmh, targetKmh) => {
-    if (!Number.isFinite(currentKmh) || currentKmh <= 0) return 'No pace data'
-    if (!Number.isFinite(targetKmh) || targetKmh <= 0) return 'No target pace'
-
-    const currSecPerKm = 3600 / currentKmh
-    const targetSecPerKm = 3600 / targetKmh
-    const diff = Math.round(currSecPerKm - targetSecPerKm)
-
-    if (Math.abs(diff) <= 1) return 'On pace'
-    if (diff > 0) return `${diff} sec/km behind target`
-    return `${Math.abs(diff)} sec/km ahead of target`
-  }
-
-  // ---------------------- Set Pace Handler ----------------------
-  // Send the converted target pace to the backend API.
-  const setPaceHandler = async () => {
+    const id = ++commandId.current
+    setPending(action)
+    setMessage('')
     try {
-      const paceKmh = paceToKmh(pace)
-
-      const res = await fetch(`${API_BASE}/api/pace/set`, {
+      await request(set ? '/api/pace/set' : '/api/control/' + action, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ pace_kmh: paceKmh })
+        ...(set && {
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ pace_kmh: 3600 / seconds }),
+        }),
       })
-      if (res.ok) {
-        setStatus('Pace updated')
-        setTimeout(() => setStatus(''), 2000)
-      }
     } catch (err) {
-      setStatus('Error setting pace')
-      console.error(err)
+      if (id === commandId.current) setMessage(err.message)
+    } finally {
+      await refresh()
+      if (id === commandId.current) setPending('')
     }
   }
 
-  // ----------------------- Start Handler -----------------------
-  // Send a start command to the backend API.
-  const startHandler = async () => {
-    try {
-      const res = await fetch(`${API_BASE}/api/control/start`, { method: 'POST' })
-      if (res.ok) setStatus('Started')
-    } catch (err) {
-      setStatus('Error starting')
-      console.error(err)
-    }
-  }
-
-  // ----------------------- Stop Handler ------------------------
-  // Send a stop command to the backend API.
-  const stopHandler = async () => {
-    try {
-      const res = await fetch(`${API_BASE}/api/control/stop`, { method: 'POST' })
-      if (res.ok) setStatus('Stopped')
-    } catch (err) {
-      setStatus('Error stopping')
-      console.error(err)
-    }
-  }
-
-  // ----------------------- E-Stop Handler ----------------------
-  // Send an emergency-stop command to the backend API.
-  const estopHandler = async () => {
-    try {
-      const res = await fetch(`${API_BASE}/api/control/estop`, { method: 'POST' })
-      if (res.ok) setStatus('Emergency stop')
-    } catch (err) {
-      setStatus('Error')
-      console.error(err)
-    }
-  }
-
-  // ---------------------- Render ----------------------
+  const running = data?.state === 'running'
+  const locked = data?.state === 'emergency_stop'
+  const disabled = !data || locked || !!pending
   return (
-    <div className="app">
+    <main>
       <header>
-        <h1>PacerBot Control</h1>
-        {status && <p className="status">{status}</p>}
+        <h1>
+          <svg viewBox="0 0 36 30" aria-hidden="true">
+            <path
+              d="M2 26L15 4h9a8 8 0 1 1 0 16H15m-3 6 9-15"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="5"
+            />
+          </svg>
+          PacerBot
+        </h1>
+        <span className={'link ' + (data ? 'online' : '')} role="status">
+          {connection}
+        </span>
       </header>
-
-      <section className="controls">
-        <div className="pace-control">
-          <label>Target Pace (min/km)</label>
-          <input
-            type="text"
-            value={pace}
-            onChange={(e) => setPace(e.target.value)}
-            placeholder="6:00"
-          />
-          <button onClick={setPaceHandler}>Set Pace</button>
-        </div>
-
-        <div className="buttons">
-          <button onClick={startHandler} className="start">Start</button>
-          <button onClick={stopHandler} className="stop">Stop</button>
-          <button onClick={estopHandler} className="estop">E-Stop</button>
-        </div>
-      </section>
-
-      <section className="telemetry">
-        <h2>Telemetry</h2>
-        {telemetry ? (
-          <div className="telemetry-data">
-            <div className="data-row">
-              <span>State:</span>
-              <strong>{telemetry.state}</strong>
+      <div className="mode">
+        {data?.mode === 'mock' ? 'Python mock' : 'Simulation'} · No hardware
+        control
+      </div>
+          <section className="dashboard">
+            <div className="row">
+              <span>
+                {data?.distance_m != null
+                  ? 'Lap ' +
+                    (1 + Math.floor(data.distance_m / 400)) +
+                    ' / 400 m'
+                  : 'Session'}
+              </span>
+              <b className={locked ? 'warning' : ''}>
+                {states[data?.state] ?? 'No telemetry'}
+              </b>
             </div>
-            <div className="data-row">
-              <span>Current Pace:</span>
-              <strong>{kmhToPaceString(telemetry.current_speed)} /km</strong>
-            </div>
-            <div className="data-row">
-              <span>Target Pace:</span>
-              <strong>{kmhToPaceString(telemetry.target_speed)} /km</strong>
-            </div>
-            <div className="data-row">
-              <span>Status:</span>
-              <strong>{pacingStatus(telemetry.current_speed, telemetry.target_speed)}</strong>
-            </div>
-            <div className="data-row">
-              <span>Time:</span>
-              <strong>{((telemetry.timestamp_ms - (startTime || telemetry.timestamp_ms)) / 1000).toFixed(1)}s</strong>
-            </div>
-          </div>
-        ) : (
-          <p>Waiting for telemetry...</p>
-        )}
-      </section>
-      
-      <section className="debug">
-        <details>
-          <summary>Debug</summary>
-          {telemetry?.imu ? (
-            <div className="telemetry-data">
-              <div className="data-row">
-                <span>Accel:</span>
+            <Track meters={data?.distance_m} speed={data?.current_speed} />
+            <div className="metrics">
+              <div>
+                Distance
                 <strong>
-                  {Array.isArray(telemetry.imu.accel)
-                    ? telemetry.imu.accel.map(v => (typeof v === 'number' ? v.toFixed(2) : 'N/A')).join(', ')
-                    : 'N/A'}
+                  {data?.distance_m?.toFixed(1) ?? '–'} <small>m</small>
                 </strong>
               </div>
-              <div className="data-row">
-                <span>Gyro:</span>
+              <div>
+                Time
                 <strong>
-                  {Array.isArray(telemetry.imu.gyro)
-                    ? telemetry.imu.gyro.map(v => (typeof v === 'number' ? v.toFixed(2) : 'N/A')).join(', ')
-                    : 'N/A'}
+                  {data?.elapsed_s != null ? clock(data.elapsed_s) : '–:––'}
+                </strong>
+              </div>
+              <div>
+                Speed
+                <strong>
+                  {data?.current_speed?.toFixed(1) ?? '–'} <small>km/h</small>
                 </strong>
               </div>
             </div>
-          ) : (
-            <p>No IMU data</p>
-          )}
-        </details>
-      </section>
-    </div>
+          </section>
+          <section className="panel">
+            <div className="row">
+              <label htmlFor="pace">Target pace</label>
+              <span>Set to {pace(data?.target_speed)} /km</span>
+            </div>
+            <form
+              onSubmit={(e) => {
+                e.preventDefault()
+                if (!disabled) command('pace')
+              }}
+            >
+              <div className="field">
+                <input
+                  id="pace"
+                  value={input}
+                  onChange={(e) => setInput(e.target.value)}
+                  maxLength={5}
+                  placeholder="6:00"
+                />
+                <span>min/km</span>
+              </div>
+              <button disabled={disabled}>Set pace</button>
+            </form>
+            <div className="buttons">
+              <button
+                className="start"
+                disabled={disabled || running || !data.target_speed}
+                onClick={() => command('start')}
+              >
+                ▶　Start
+              </button>
+              <button
+                disabled={disabled || !running}
+                onClick={() => command('stop')}
+              >
+                ■　Stop
+              </button>
+            </div>
+            <button
+              className="estop"
+              disabled={!data || locked || pending === 'estop'}
+              onClick={() => command('estop')}
+            >
+              Emergency stop
+            </button>
+            <p role="status">
+              {!data
+                ? 'Waiting for fresh telemetry…'
+                : locked
+                  ? 'Stop latched. Restart the simulator to reset.'
+                  : message ||
+                    (pending
+                      ? 'Waiting for confirmation…'
+                      : !data.target_speed
+                        ? 'Set a pace to enable Start.'
+                        : running
+                          ? 'Running at target pace.'
+                          : 'Start to run at the set pace.')}
+            </p>
+          </section>
+    </main>
   )
 }
