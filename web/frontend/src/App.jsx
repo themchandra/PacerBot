@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 
+import Perception from './Perception'
 
 function clock(seconds) {
   const value = Math.floor(seconds)
@@ -66,6 +67,12 @@ function Track({ meters, speed }) {
 }
 
 export default function App() {
+  const [debug, setDebug] = useState(location.hash === '#perception')
+  useEffect(() => {
+    const change = () => setDebug(location.hash === '#perception')
+    window.addEventListener('hashchange', change)
+    return () => window.removeEventListener('hashchange', change)
+  }, [])
   const [input, setInput] = useState('6:00')
   const [data, setData] = useState(null)
   const [connection, setConnection] = useState('Connecting')
@@ -150,7 +157,7 @@ export default function App() {
   const locked = data?.state === 'emergency_stop'
   const disabled = !data || locked || !!pending
   return (
-    <main>
+    <main className={debug ? 'wide' : ''}>
       <header>
         <h1>
           <svg viewBox="0 0 36 30" aria-hidden="true">
@@ -171,6 +178,26 @@ export default function App() {
         {data?.mode === 'mock' ? 'Python mock' : 'Simulation'} · No hardware
         control
       </div>
+      <nav className="tabs" aria-label="Simulation views">
+        <a href="#control" aria-current={!debug ? 'page' : undefined}>
+          Control
+        </a>
+        <a href="#perception" aria-current={debug ? 'page' : undefined}>
+          Perception
+        </a>
+      </nav>
+      {debug ? (
+        <>
+          {running && (
+            <div className="sim-active">
+              Simulation running · {pace(data.current_speed)} /km{' '}
+              <button onClick={() => command('stop')}>Stop run</button>
+            </div>
+          )}
+          <Perception />
+        </>
+      ) : (
+        <>
           <section className="dashboard">
             <div className="row">
               <span>
@@ -266,6 +293,8 @@ export default function App() {
                           : 'Start to run at the set pace.')}
             </p>
           </section>
+        </>
+      )}
     </main>
   )
 }
