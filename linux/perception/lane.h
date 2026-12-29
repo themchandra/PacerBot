@@ -19,7 +19,8 @@ struct Detector {
     virtual ~Detector() = default;
     virtual Result detect(const cv::Mat& bgr) = 0;
 };
-std::unique_ptr<Detector> createDetector(const std::string& model, int threads, bool probabilities);
+std::unique_ptr<Detector> createDetector(const std::string& model, int threads, bool probabilities,
+                                         double threshold = .5);
 using Clock = std::chrono::steady_clock;
 inline double elapsed(Clock::time_point start) {
     return std::chrono::duration<double, std::milli>(Clock::now() - start).count();

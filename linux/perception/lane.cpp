@@ -77,9 +77,13 @@ class Onnx final : public Detector {
     std::string input, output;
     std::vector<float> pixels;
     cv::Mat resized;
-    bool tusimple{}, probabilities;
+    bool tusimple{};
+    float cutoff;
 public:
-    Onnx(const std::string& path, int threads, bool probs) : probabilities(probs) {
+    Onnx(const std::string& path, int threads, bool probs, double threshold) {
+        if (!(threshold > 0 && threshold < 1))
+            throw std::invalid_argument("Expected probability threshold in (0,1)");
+        cutoff = float(probs ? threshold : std::log(threshold / (1 - threshold)));
         Ort::SessionOptions opts;
         opts.SetIntraOpNumThreads(threads);
         session = Ort::Session(env, path.c_str(), opts);
@@ -98,7 +102,7 @@ public:
             shape[2] <= 0 || shape[3] <= 0 || shape[2] > 8192 || shape[3] > 8192)
             throw std::runtime_error("Expected FP32 [1,3,H,W] fixed input and FP32 output");
         tusimple = dims == std::vector<int64_t>{1,101,56,4};
-        if (tusimple && (shape[2] != 288 || shape[3] != 800 || probs))
+        if (tusimple && (shape[2] != 288 || shape[3] != 800 || probs || threshold != .5))
             throw std::runtime_error("TuSimple requires 288x800 input and logits");
         if (!tusimple && (dims.size() != 4 || dims[0] != 1 || dims[1] != 1))
             throw std::runtime_error("Expected [1,1,H,W] binary mask or [1,101,56,4] TuSimple");
@@ -133,7 +137,7 @@ public:
             auto dims = values.front().GetTensorTypeAndShapeInfo().GetShape();
             if (dims[2] <= 0 || dims[3] <= 0) throw std::runtime_error("Empty mask");
             cv::Mat logits(int(dims.at(2)), int(dims.at(3)), CV_32F, data);
-            cv::Mat binary = logits > (probabilities ? .5f : 0.f);
+            cv::Mat binary = logits > cutoff;
             cv::resize(binary, r.mask, frame.size(), 0, 0, cv::INTER_NEAREST);
             scanMask(r);
         }
@@ -142,8 +146,8 @@ public:
     }
 };
 }
-std::unique_ptr<Detector> createDetector(const std::string& model, int threads, bool probs) {
+std::unique_ptr<Detector> createDetector(const std::string& model, int threads, bool probs, double threshold) {
     if (model.empty()) return std::make_unique<WhitePaint>();
-    return std::make_unique<Onnx>(model, threads, probs);
+    return std::make_unique<Onnx>(model, threads, probs, threshold);
 }
 }

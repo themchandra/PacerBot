@@ -45,6 +45,7 @@ def check(folder, video, name, options):
         assert cap.read()[0]
         assert int(row["frame"]) == index and float(row["video_ms"]) == index * 100
         assert float(row["processing_ms"]) >= float(row["inference_ms"]) >= 0
+        assert all(float(row[key]) >= 0 for key in ("draw_ms", "write_ms", "cpu_ms"))
         assert int(row["valid"]) == (expected is not None)
         if expected is None:
             assert row["offset"] == ""
@@ -55,8 +56,9 @@ def check(folder, video, name, options):
     assert subprocess.run(command, capture_output=True).returncode != 0
 
 
-with TemporaryDirectory() as directory:
-    root = Path(directory)
-    clip, weights = fixture(root)
-    check(root, clip, "onnx", ["--model", weights, "--probabilities"])
-    check(root, clip, "classical", ["--classical"])
+if __name__ == "__main__":
+    with TemporaryDirectory() as directory:
+        root = Path(directory)
+        clip, weights = fixture(root)
+        check(root, clip, "onnx", ["--model", weights, "--probabilities"])
+        check(root, clip, "classical", ["--classical"])

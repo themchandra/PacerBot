@@ -1,3 +1,4 @@
+#include "geometry.h"
 #include "lane.h"
 #include <opencv2/highgui.hpp>
 #include <opencv2/imgproc.hpp>
@@ -5,6 +6,7 @@
 #include <algorithm>
 #include <charconv>
 #include <cmath>
+#include <ctime>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -15,13 +17,15 @@ using lane::Clock;
 constexpr auto usage =
     "lane_replay --video INPUT.mp4 (--model MODEL.onnx | --classical)\n"
     "  [--output NEW.mp4] [--metrics NEW.csv] [--overlay] [--step]\n"
-    "  [--threads N] [--limit N] [--probabilities]\n"
+    "  [--threads N] [--limit N] [--geometry] [--target X] [--threshold P] [--probabilities]\n"
     "Display keys: space pauses/resumes, n advances one frame, q/Esc exits.\n";
 
 struct Options {
     std::string video, model, output, metrics;
     int threads = 2, limit = 0;
-    bool classical{}, overlay{}, step{}, probabilities{};
+    double threshold = .5;
+    lane::Region region;
+    bool geometry{}, classical{}, overlay{}, step{}, probabilities{};
 };
 
 Options parse(int argc, char** argv) {
@@ -46,13 +50,29 @@ Options parse(int argc, char** argv) {
         else if (key == "--output") o.output = value();
         else if (key == "--threads") o.threads = positive();
         else if (key == "--limit") o.limit = positive();
+        else if (key == "--threshold") {
+            auto s = value();
+            size_t end{};
+            o.threshold = std::stod(s, &end);
+            if (end != s.size() || !(o.threshold > 0 && o.threshold < 1))
+                throw std::runtime_error("Expected probability threshold in (0,1)");
+        }
+        else if (key == "--geometry") o.geometry = true;
+        else if (key == "--target") {
+            o.geometry = true;
+            auto s = value();
+            size_t end{};
+            o.region.target = std::stod(s, &end);
+            if (end != s.size() || !(o.region.target >= 0 && o.region.target <= 1))
+                throw std::runtime_error("Expected target in [0,1]");
+        }
         else if (key == "--overlay") o.overlay = true;
         else if (key == "--classical") o.classical = true;
         else if (key == "--probabilities") o.probabilities = true;
         else if (key == "--step") o.step = o.overlay = true;
         else throw std::runtime_error("Unknown option " + key);
     }
-    if (o.video.empty() || o.model.empty() != o.classical || (o.classical && o.probabilities))
+    if (o.video.empty() || o.model.empty() != o.classical || (o.classical && (o.probabilities || o.threshold != .5)))
         throw std::runtime_error(usage);
     namespace fs = std::filesystem;
     if (!fs::is_regular_file(o.video)) throw std::runtime_error("Expected a video file");
@@ -75,7 +95,7 @@ struct VideoSource {
     bool next(cv::Mat& image) { return stream.read(image); }
 };
 
-void draw(cv::Mat& frame, const lane::Result& r, int index, double ms) {
+void draw(cv::Mat& frame, const lane::Result& r, int index, double ms, int y) {
     if (!r.mask.empty()) {
         auto tint = frame.clone();
         tint.setTo(cv::Scalar(30,210,255), r.mask);
@@ -83,7 +103,7 @@ void draw(cv::Mat& frame, const lane::Result& r, int index, double ms) {
     }
     for (const auto& line : r.lines)
         for (auto p : line) cv::circle(frame, p, 3, {30,220,255}, -1, cv::LINE_AA);
-    int y = 3 * frame.rows / 4, mid = frame.cols / 2;
+    int mid = frame.cols / 2;
     cv::line(frame, {mid,y-22}, {mid,y+22}, {255,255,255}, 2);
     if (r.error) {
         cv::line(frame, {*r.left,y}, {*r.right,y}, {120,235,50}, 2);
@@ -104,7 +124,7 @@ double percentile(const std::vector<double>& sorted, double fraction) {
 
 int run(Options o) {
     VideoSource video(o.video);
-    auto detector = lane::createDetector(o.model, o.threads, o.probabilities);
+    auto detector = lane::createDetector(o.model, o.threads, o.probabilities, o.threshold);
     cv::VideoWriter writer;
     std::ofstream csv;
     std::vector<double> inference;
@@ -113,33 +133,61 @@ int run(Options o) {
     cv::Mat frame;
     auto start = Clock::now();
     while (!o.limit || count < o.limit) {
+        auto cpuStart = o.metrics.empty() ? 0 : std::clock();
         auto tick = Clock::now();
         if (!video.next(frame)) break;
         double decode = lane::elapsed(tick);
         auto result = detector->detect(frame);
+        lane::Observation g;
+        double geometryMs = 0;
+        if (o.geometry) {
+            if (result.mask.empty()) throw std::runtime_error("Geometry requires a mask");
+            auto before = Clock::now();
+            g = lane::estimate(result.mask, o.region);
+            geometryMs = lane::elapsed(before);
+            result.left = g.left;
+            result.right = g.right;
+            result.error = g.offset;
+        }
         double ms = lane::elapsed(tick);
         processing += ms;
         inference.push_back(result.inference_ms);
         paired += result.error.has_value();
+        double drawMs = 0, writeMs = 0;
+        if (o.overlay || !o.output.empty()) {
+            auto before = Clock::now();
+            draw(frame, result, count, ms, g.offset ? g.y : 3 * frame.rows / 4);
+            drawMs = lane::elapsed(before);
+        }
+        if (!o.output.empty()) {
+            auto before = Clock::now();
+            if (!count && !writer.open(o.output, cv::VideoWriter::fourcc('m','p','4','v'),
+                                       video.fps, frame.size()))
+                throw std::runtime_error("Cannot open MP4 writer");
+            writer.write(frame);
+            writeMs = lane::elapsed(before);
+        }
         if (!o.metrics.empty()) {
+            double cpuMs = 1000. * (std::clock() - cpuStart) / CLOCKS_PER_SEC;
             if (!count) {
                 csv.exceptions(std::ios::failbit | std::ios::badbit);
                 csv.open(o.metrics);
                 csv << "frame,video_ms,decode_ms,preprocess_ms,inference_ms,postprocess_ms,"
-                       "processing_ms,valid,offset\n";
+                       "processing_ms,valid,offset,draw_ms,write_ms,cpu_ms,geometry_ms,heading_rad,curvature,confidence,sample_y\n";
             }
             csv << count << ',' << count*1000./video.fps << ',' << decode << ','
                 << result.preprocess_ms << ',' << result.inference_ms << ','
                 << result.postprocess_ms << ',' << ms << ',' << result.error.has_value() << ',';
             if (result.error) csv << *result.error;
+            csv << ',' << drawMs << ',' << writeMs << ',' << cpuMs << ',' << geometryMs << ',';
+            if (g.heading) csv << *g.heading;
+            csv << ',';
+            if (g.curvature) csv << *g.curvature;
+            csv << ',';
+            if (o.geometry) csv << g.confidence;
+            csv << ',';
+            if (g.offset) csv << g.y;
             csv << '\n';
-        }
-        if (o.overlay || !o.output.empty()) draw(frame, result, count, ms);
-        if (!o.output.empty()) {
-            if (!count && !writer.open(o.output, cv::VideoWriter::fourcc('m','p','4','v'),
-                                       video.fps, frame.size()))
-                throw std::runtime_error("Cannot open MP4 writer");
-            writer.write(frame);
         }
         ++count;
         if (o.overlay) {
