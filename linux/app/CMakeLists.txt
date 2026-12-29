@@ -1,6 +1,8 @@
 # Builds the app layer
 
 file(GLOB MY_SOURCES "src/*.cpp")
+# The simulation server is built separately by linux/simulation.
+list(REMOVE_ITEM MY_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/src/controller_server.cpp")
 add_executable(pacerBot ${MY_SOURCES})
 
 target_include_directories(pacerBot PRIVATE

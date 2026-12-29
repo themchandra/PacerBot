@@ -1,35 +1,13 @@
-#ifndef CONTROLLER_SERVER_H_
-#define CONTROLLER_SERVER_H_
+#pragma once
+#include <csignal>
+#include <functional>
+#include <string>
 
-/**
- * @brief IPC server exposing RobotController functionality over a Unix Domain Socket.
- *
- * Responsibilities:
- * - Accept connections from the FastAPI backend.
- * - Receive JSON-RPC requests.
- * - Dispatch requests to the RobotController.
- * - Return JSON responses.
- */
+// One newline-delimited request per connection. Dispatches serially, even
+// when multiple peers are assembling requests, so state has one owner.
 class ControllerServer {
 public:
-    bool start();
-    void run();
-    void stop();
-
-private:
-    /**
-     * @brief Creates, binds, and begins listening on the Unix domain socket.
-     */
-    bool openSocket();
-
-    /**
-     * @brief Closes the listening socket and releases associated resources.
-     */
-    void closeSocket();
-
-    /// File descriptor for the listening Unix domain socket.
-    int server_fd_ = -1;
-    const char* socket_path_ = "/tmp/pacerbot-controller.sock";
+  using Handler = std::function<std::string(const std::string &)>;
+  void run(const std::string &path, const Handler &handle,
+           const volatile std::sig_atomic_t &stopping);
 };
-
-#endif
