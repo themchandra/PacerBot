@@ -85,6 +85,37 @@ class SimulatorCase(unittest.TestCase):
         self.assertNotEqual(subprocess.run([SIM, self.path], capture_output=True).returncode, 0)
         self.assertEqual(Path(self.path).read_text(), "keep")
 
+    def test_shutdown_with_incomplete_request(self):
+        with self.connect() as slow:
+            slow.sendall(b'{"method":')
+            self.assertTrue(self.rpc(b'{"method":"health","params":{}}\n')["ok"])
+            self.stop(self.sim)
+            self.assertEqual(self.sim.returncode, 0)
+            self.assertFalse(Path(self.path).exists())
+        self.start_sim()  # the lock and socket must be available immediately
+
+    def test_shutdown_preserves_replacement_file(self):
+        path = Path(self.path)
+        path.unlink()
+        path.write_text("keep")
+        self.stop(self.sim)
+        self.assertEqual(path.read_text(), "keep")
+
+    def test_shutdown_preserves_replacement_socket(self):
+        path = Path(self.path)
+        # Keep the original inode alive to verify identity rather than type alone.
+        path.rename(path.with_suffix(".old"))
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as replacement:
+            replacement.bind(self.path)
+            replacement.listen(1)
+            self.stop(self.sim)
+            self.assertTrue(path.is_socket())
+
+    def test_frame_boundary(self):
+        request = b'{"method":"health","params":{}}'
+        self.assertTrue(self.rpc(request.ljust(4096) + b'\n')["ok"])
+        self.assertFalse(self.rpc(request.ljust(4097) + b'\n')["ok"])
+
     def test_transitions(self):
         def command(method, **params):
             data = json.dumps(dict(method=method, params=params)) + "\n"
