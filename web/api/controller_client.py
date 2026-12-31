@@ -60,11 +60,19 @@ class RobotControllerClient:
             "params": params or {},
         }
 
+        # The simulator handles one request per connection. Check its mode
+        # before each command and refuse a socket replaced between connections.
+        endpoint = None
         try:
+            if method not in ("health", "get_telemetry"):
+                endpoint = os.stat(self.socket_path)
+                await self.get_health()
             reader, writer = await asyncio.wait_for(
                 asyncio.open_unix_connection(self.socket_path, limit=8192),
                 timeout=self.timeout_s,
             )
+        except RobotControllerClientError:
+            raise
         except Exception as exc:
             raise RobotControllerClientError(
                 f"Failed to connect to RobotController at "
@@ -72,6 +80,8 @@ class RobotControllerClient:
             ) from exc
 
         try:
+            if endpoint is not None and not os.path.samestat(endpoint, os.stat(self.socket_path)):
+                raise RobotControllerClientError("Simulator socket changed")
             writer.write(
                 (json.dumps(request) + "\n").encode("utf-8")
             )

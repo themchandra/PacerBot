@@ -1,4 +1,4 @@
-"""End-to-end simulator tests. No hardware executable or Python mock."""
+"""Dashboard integration tests with a local simulator and controlled IPC replies."""
 import json
 import os
 from pathlib import Path
@@ -7,6 +7,7 @@ import subprocess
 import sys
 import time
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 import urllib.error
 import urllib.request
 
@@ -17,8 +18,9 @@ import test_ipc
 
 class Integration(test_ipc.SimulatorCase):
     def http(self, path, body=None, expected=200, headers=None):
+        data = json.dumps(body).encode() if body is not None and not isinstance(body, bytes) else body
         req = urllib.request.Request(self.url+path,
-            data=json.dumps(body).encode() if body is not None else None,
+            data=data,
             headers={"Content-Type":"application/json", **(headers or {})})
         try:
             response = urllib.request.urlopen(req, timeout=5)
@@ -29,7 +31,7 @@ class Integration(test_ipc.SimulatorCase):
             self.assertEqual(response.status, expected, payload)
             return json.loads(payload)
 
-    def test_web(self):
+    def start_api(self):
         with socket.socket() as listener:
             listener.bind(("127.0.0.1", 0))
             port = listener.getsockname()[1]
@@ -50,6 +52,74 @@ class Integration(test_ipc.SimulatorCase):
             else:
                 self.fail("API startup timeout")
 
+    def test_invalid_pace_json(self):
+        self.start_api()
+        for raw in [b'{"pace_kmh":5,"pace_kmh":17}', br'{"pace_kmh":5,"pace\u005fkmh":17}',
+                    b'{"pace_kmh":1e309}', b'{"pace_kmh":NaN}', b'{"pace_kmh":-Infinity}']:
+            with self.subTest(raw=raw):
+                self.http("/api/pace/set", raw, 422)
+                self.assertEqual(self.http("/api/telemetry")["state"], "idle")
+
+    def test_invalid_simulator_replies(self):
+        self.start_api()
+        sample = self.http("/api/telemetry")
+        self.stop(self.sim)
+        # Record what the API sends after the simulator socket is replaced.
+        with socket.socket(socket.AF_UNIX) as listener, ThreadPoolExecutor(1) as pool:
+            listener.bind(self.path)
+            listener.listen()
+            listener.settimeout(3)
+
+            def exchange(path, body, status, result):
+                response = pool.submit(self.http, path, body, status)
+                conn, _ = listener.accept()
+                with conn, conn.makefile("rb") as stream:
+                    conn.settimeout(3)
+                    request = json.loads(stream.readline())
+                    conn.sendall((json.dumps({"ok": True, "result": result}) + "\n").encode())
+                response.result(timeout=5)
+                return request["method"]
+
+            for path, body in [("pace/set", {"pace_kmh": 12}), ("control/start", {}),
+                               ("control/stop", {}), ("control/estop", {})]:
+                with self.subTest(path=path):
+                    method = exchange("/api/" + path, body, 503, {"mode": "other"})
+                    self.assertEqual(method, "health")
+            for fields in [dict(current_speed=True), dict(current_speed=31),
+                           dict(target_speed=-2), dict(target_speed=0.5),
+                           dict(target_speed=31), dict(timestamp_ms="1"),
+                           dict(distance_m=None), dict(elapsed_s=-1)]:
+                with self.subTest(fields=fields):
+                    method = exchange("/api/telemetry", None, 502, {**sample, **fields})
+                    self.assertEqual(method, "get_telemetry")
+
+    def test_socket_replaced_after_health(self):
+        self.start_api()
+        sample = self.http("/api/telemetry")
+        self.stop(self.sim)
+        with socket.socket(socket.AF_UNIX) as first, socket.socket(socket.AF_UNIX) as second, \
+                ThreadPoolExecutor(1) as pool:
+            first.bind(self.path)
+            first.listen()
+            first.settimeout(3)
+            response = pool.submit(self.http, "/api/control/start", {}, 503)
+            conn, _ = first.accept()
+            with conn, conn.makefile("rb") as stream:
+                conn.settimeout(3)
+                self.assertEqual(json.loads(stream.readline())["method"], "health")
+                os.rename(self.path, self.path + ".old")
+                second.bind(self.path)
+                second.listen()
+                second.settimeout(3)
+                conn.sendall((json.dumps({"ok": True, "result": sample}) + "\n").encode())
+            conn, _ = second.accept()
+            with conn:
+                conn.settimeout(3)
+                self.assertEqual(conn.recv(1), b"")
+            response.result(timeout=5)
+
+    def test_web(self):
+        self.start_api()
         with urllib.request.urlopen(self.url+"/",timeout=5) as page:
             self.assertIn(b'id="root"',page.read())
         telemetry = "/api/telemetry"

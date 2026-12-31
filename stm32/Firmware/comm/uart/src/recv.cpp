@@ -2,7 +2,7 @@
  * @file recv.cpp
  * @brief Handles incoming packets from UART
  * @author Hayden Mai
- * @date May-05-2026
+ * @date Jul-30-2026
  */
 
 #include "comm/uart/recv.h"
@@ -49,7 +49,7 @@ namespace {
         .cb_size    = 0,
         .stack_mem  = nullptr,
         .stack_size = STACK_SIZE_BYTES,
-        .priority   = osPriorityNormal,
+        .priority   = osPriorityAboveNormal,
         .tz_module  = 0,
         .reserved   = 0,
     };
@@ -185,7 +185,7 @@ namespace {
         }
 
         const uint8_t packetId = rxBuf_[(startIdx + 1) & RX_BUF_MASK];
-        if (packetId < static_cast<uint8_t>(uart::ePacketID::CMD_MOTOR)
+        if (packetId < static_cast<uint8_t>(uart::ePacketID::CMD_MCTL)
             || packetId >= static_cast<uint8_t>(uart::ePacketID::TOTAL)) {
             return -1;
         }
@@ -273,7 +273,6 @@ namespace {
             // Blocks until updateBufInd() is called
             const uint32_t flags
                 = osThreadFlagsWait(FLAGS_VALUE, osFlagsWaitAny, FLAG_TIMEOUT_MS);
-
             // If timed out, update DMA position via polling
             if (flags != FLAGS_VALUE) {
                 dmaIdx_ = RX_BUF_SIZE - __HAL_DMA_GET_COUNTER(huart_->hdmarx);

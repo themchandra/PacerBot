@@ -2,35 +2,51 @@
  * @file app_main.cpp
  * @brief Initialize modules needed. Should be called from Core/main.c
  * @author Hayden Mai
- * @date Jul-29-2026
+ * @date Dec-11-2026
  */
 
 #include "app/app_main.h"
+#include "app/cmd_manager.h"
+#include "app/control_loop.h"
+
+#include "comm/uart/callbacks.h"
+#include "comm/uart/manager.h"
 
 #include "cmsis_os.h"
-#include "comm/uart/manager.h"
-#include "stm32f4xx_hal_uart.h"
+#include "main.h"
 
-#include <cstdio>
-
+// External global variables from Core/Src/main.c
+// NOTE: Only pass them as reference through initialization for modules/classes,
+// 		 save them as a pointer for use.
+//       DO NOT use 'extern' anywhere else outside of this file!!
 extern "C" {
 extern UART_HandleTypeDef huart1;
+extern UART_HandleTypeDef huart2;
+extern UART_HandleTypeDef huart6;
+extern DMA_HandleTypeDef hdma_usart1_rx;
+extern DMA_HandleTypeDef hdma_usart2_rx;
+extern TIM_HandleTypeDef htim3;
 }
 
 extern "C" void app_main(void)
 {
-    printf("\r\n=== STM32 UART1 Raw Test Started ===\r\n");
-    
-    uint8_t rx_byte = 0;
+    // Peripherals & Hardware sensors
+    uart::manager::init(&huart1, uart::manager::eUARTInstance::UART_1);
+    // App layer inits
+    app::ControlLoop control_loop(&htim3, &huart6);
+    app::CMDManager cmd_manager(control_loop);
 
+    // Start tasks loops
+    uart::manager::start();
+    cmd_manager.start();
+    //control_loop.start();
+
+    // Main 'idle' loop
     while (true) {
-        // Block until 1 byte arrives on USART1 (Beagle connection)
-        if (HAL_UART_Receive(&huart1, &rx_byte, 1, HAL_MAX_DELAY) == HAL_OK) {
-            // Print what was received out to USART2 (Your Laptop Terminal)
-            printf("USART1 Rx Byte: 0x%02X ('%c')\r\n", rx_byte, rx_byte);
-            HAL_UART_Transmit(&huart1, &rx_byte, 1, 100);
-            // Toggle onboard Green LED for visual feedback
-            HAL_GPIO_TogglePin(GPIOA, GPIO_PIN_5);
-        }
+        // Sign-of-life LED Blinking
+        HAL_GPIO_WritePin(GPIOA, GPIO_PIN_5, GPIO_PIN_SET);
+        osDelay(100);
+        HAL_GPIO_WritePin(GPIOA, GPIO_PIN_5, GPIO_PIN_RESET);
+        osDelay(4900);
     }
 }
