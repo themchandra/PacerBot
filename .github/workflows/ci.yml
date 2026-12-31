@@ -1,0 +1,42 @@
+name: PacerBot CI
+
+on:
+  pull_request:
+  push:
+    branches: ['**']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  stm32:
+    name: STM32 firmware build only
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: stm32
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Arm cross compiler
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ninja-build gcc-arm-none-eabi libnewlib-arm-none-eabi libstdc++-arm-none-eabi-newlib
+      - name: Check default build commands and compile firmware
+        run: |
+          cmake --preset Release
+          ninja -C build/Release -t commands all > "$RUNNER_TEMP/build-commands"
+          if grep -Ei 'st-flash|openocd|STM32_Programmer' "$RUNNER_TEMP/build-commands"; then
+            echo "::error::Firmware builds must not invoke a programmer"
+            exit 1
+          fi
+          cmake --build --preset Release --parallel 2
+          test -s build/Release/pacerbot_f411re.elf
+          test -s build/Release/pacerbot_f411re.bin
