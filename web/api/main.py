@@ -12,6 +12,7 @@ from pydantic import ValidationError
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from controller_client import ControllerRejected, RobotControllerClientError, make_controller
+from perception import register
 from models import APIResponse, PaceRequest, TelemetryResponse
 
 load_dotenv()
@@ -96,6 +97,8 @@ async def telemetry() -> TelemetryResponse:
 async def health_check() -> APIResponse:
     return APIResponse(success=True, message="healthy", data=await controller.get_health())
 
+
+register(app)
 
 dist = Path(__file__).resolve().parents[1] / "frontend" / "dist"
 if (dist / "index.html").is_file():
