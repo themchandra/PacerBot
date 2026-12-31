@@ -25,12 +25,19 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Install Arm cross compiler
+      - name: Install Arm GNU Toolchain 14.3.Rel1
+        working-directory: ${{ runner.temp }}
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends ninja-build gcc-arm-none-eabi libnewlib-arm-none-eabi libstdc++-arm-none-eabi-newlib
+          toolchain=arm-gnu-toolchain-14.3.rel1-x86_64-arm-none-eabi
+          curl -fsSL --retry 3 -o "$toolchain.tar.xz" \
+            "https://developer.arm.com/-/media/Files/downloads/gnu/14.3.rel1/binrel/$toolchain.tar.xz"
+          echo "8f6903f8ceb084d9227b9ef991490413014d991874a1e34074443c2a72b14dbd  $toolchain.tar.xz" | sha256sum -c -
+          tar -xf "$toolchain.tar.xz"
+          echo "$RUNNER_TEMP/$toolchain/bin" >> "$GITHUB_PATH"
       - name: Check default build commands and compile firmware
         run: |
+          arm-none-eabi-gcc --version
+          test "$(arm-none-eabi-gcc -dumpfullversion)" = 14.3.1
           cmake --preset Release
           ninja -C build/Release -t commands all > "$RUNNER_TEMP/build-commands"
           if grep -Ei 'st-flash|openocd|STM32_Programmer' "$RUNNER_TEMP/build-commands"; then
@@ -40,3 +47,4 @@ jobs:
           cmake --build --preset Release --parallel 2
           test -s build/Release/pacerbot_f411re.elf
           test -s build/Release/pacerbot_f411re.bin
+          sha256sum build/Release/pacerbot_f411re.bin
