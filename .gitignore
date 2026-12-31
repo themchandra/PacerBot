@@ -29,9 +29,3 @@ dist/
 # Local API settings and Xcode user state
 /web/api/.env
 xcuserdata/
-
-# Generated models and private annotation queue
-/ml/**/*.pt
-/ml/**/*.onnx
-/ml/**/*.rknn
-/ml/local-paint/
