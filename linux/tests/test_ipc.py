@@ -116,6 +116,24 @@ class SimulatorCase(unittest.TestCase):
         self.assertTrue(self.rpc(request.ljust(4096) + b'\n')["ok"])
         self.assertFalse(self.rpc(request.ljust(4097) + b'\n')["ok"])
 
+    def test_rejects_malformed_commands_without_changing_state(self):
+        initial = self.rpc(b'{"method":"set_pace","params":{"pace_kmh":12}}\n')["result"]
+        # Use raw bytes because a Python dict cannot preserve duplicate keys.
+        for raw in [
+            b'{"method":"start","params":{}}\x00ignored',
+            b'{"method":"health","method":"estop","params":{}}',
+            b'{"method":"start","params":{},"params":{}}',
+            b'{"method":"set_pace","params":{"pace_kmh":5,"pace_kmh":17}}',
+            br'{"method":"set_pace","params":{"pace_kmh":5,"pace\u005fkmh":17}}',
+        ]:
+            with self.subTest(raw=raw):
+                reply = self.rpc(raw + b'\n')
+                self.assertFalse(reply["ok"])
+                self.assertEqual(reply["code"], "invalid_request")
+                current = self.rpc(b'{"method":"get_telemetry","params":{}}\n')["result"]
+                for field in ("state", "target_speed", "current_speed", "elapsed_s", "distance_m"):
+                    self.assertEqual(current[field], initial[field])
+
     def test_transitions(self):
         def command(method, **params):
             data = json.dumps(dict(method=method, params=params)) + "\n"

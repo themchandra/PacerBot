@@ -1,6 +1,9 @@
 #include "simulation.h"
 #include <cmath>
 #include <nlohmann/json.hpp>
+#include <set>
+#include <stdexcept>
+#include <vector>
 
 using Json = nlohmann::json;
 
@@ -10,15 +13,30 @@ static std::string error(const char *message,
 }
 
 std::string Simulation::handle(const std::string &line) {
-  // Bound nesting before entering the recursive JSON parser.
+  // A raw NUL can make the parser accept just the prefix of a request.
+  if (line.find('\0') != std::string::npos)
+    return error("Unexpected null byte");
+
+  // Check decoded names before the JSON object collapses duplicate keys.
+  std::vector<std::set<std::string>> keys;
+  bool duplicate = false;
   auto request = Json::parse(
       line,
-      [](int depth, Json::parse_event_t, Json &) {
+      [&](int depth, Json::parse_event_t event, Json &value) {
         if (depth > 8)
           throw std::invalid_argument("Nested request");
+        if (event == Json::parse_event_t::object_start)
+          keys.emplace_back();
+        else if (event == Json::parse_event_t::object_end)
+          keys.pop_back();
+        else if (event == Json::parse_event_t::key &&
+                 !keys.back().insert(value.get<std::string>()).second)
+          duplicate = true;
         return true;
       },
       false);
+  if (duplicate)
+    return error("Duplicate JSON key");
   if (!request.is_object() || !request.contains("method") ||
       !request["method"].is_string() || !request.contains("params") ||
       !request["params"].is_object() || request.size() != 2)
