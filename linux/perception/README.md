@@ -22,6 +22,14 @@ By default replay processes all frames sequentially as fast as possible.
 Use --overlay for a window, space to pause/resume, n to step and q/Esc to quit.
 --step starts paused. --limit N stops after N frames. Headless runs omit
 --overlay and --step. Export uses silent MPEG-4 video at the source nominal FPS.
+For odd dimensions, export duplicates the last row or column to reach an even
+size. Measurements always refer to the original image.
+
+Both lane_replay and lane_debug report an error if decoding ends before the
+frame count reported by the video backend. Discard partial outputs after an
+error. This check depends on accurate frame counts and cannot detect every
+damaged recording. Intentional stops such as --limit or quitting the overlay
+are allowed.
 
 ## Model contract
 
@@ -61,10 +69,15 @@ onnx in a Python environment and run:
 
 ```sh
 python3 linux/tests/replay_smoke.py linux/build/replay/lane_replay
+python3 linux/tests/segmentation.py linux/build/replay/lane_replay
+ctest --test-dir linux/build/replay --output-on-failure
+# Requires the ffmpeg command for generating test videos
+python3 linux/tests/replay_io.py linux/build/replay/lane_replay linux/build/replay/lane_debug
 ```
 
-The test checks signed offsets, missing markings, timing records, output
-frame count and overwrite protection on both segmentation and HSV paths.
+These tests cover signed offsets, missing and ambiguous markings, segmentation
+thresholds, timing records, truncated recordings, odd dimensions and overwrite
+protection.
 
 ### Headless Linux comparison
 
@@ -109,7 +122,9 @@ these flags the original estimator is unchanged. New trailing fields:
 geometry_ms (additional fit time; postprocess_ms still includes legacy scan),
 heading_rad (positive rightward looking up the image), curvature (inverse
 frame heights), confidence (support/residual heuristic), sample_y (pixels).
-Missing estimates leave geometry values blank, not zero. Confidence is a heuristic and does not establish steering accuracy.
+With geometry enabled, missing estimates have valid=0 and confidence=0.
+Offset, heading, curvature and sample_y stay blank. Confidence measures fit
+support and residuals and does not establish steering accuracy.
 
 Binary replay accepts `--threshold P` (0 < P < 1, default .5), in probability
 units even for logits. Comparison is strict; logits use log(P/(1−P)).

@@ -44,12 +44,14 @@ Observation estimate(const cv::Mat& mask, Region r) {
             if (x-first<=.12*mask.cols && (x-first>1 || mask.cols<200))
                 centers.push_back((first+x-1)*.5/mask.cols);
         }
-        double best=r.gate, second=1;
+        // Only actual candidates compete. The gate itself is not a runner-up.
+        double best=2, second=2; // normalized distances are at most 1
         Pair selected{};
         for (size_t j=1; j<centers.size(); ++j) {
             double l=centers[j-1], h=centers[j];
             if (h-l<.06 || h-l>.96) continue;
             double d=std::abs((l+h)/2-r.target);
+            if (d>=r.gate) continue;
             if (d<best) {
                 second=best;
                 best=d;

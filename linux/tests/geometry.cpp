@@ -27,6 +27,11 @@ int main() {
         };
         for (double d:{-.12,0.,.12}) check(make(d,.3),2*d);
         check(make(.2,.2),.4);
+        check(make(.30,.2),.60); // lone pair just inside the .32 gate
+        check(make(.34,.2),{});
+        auto tied=make(0,.4);
+        cv::line(tied,{w/2,0},{w/2,h-1},255,2);
+        check(tied,{}); // two equally plausible adjacent pairs
         check(make(0,.94),0);
         check(make(0,.02),{});
         check(make(0,.4,.18),.02);

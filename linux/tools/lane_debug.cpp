@@ -1,6 +1,7 @@
 // Offline export only. No controller, live sources or control messages.
 #include "geometry.h"
 #include "lane.h"
+#include "recording.h"
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -69,7 +70,7 @@ int main(int argc, char **argv) try {
   int index = 0;
   while (true) {
     auto tick = lane::Clock::now();
-    if (!video.read(image))
+    if (!recording::read(video, image, index))
       break;
     double decode = lane::elapsed(tick);
     auto id = std::to_string(index);

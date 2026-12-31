@@ -1,5 +1,6 @@
 #include "geometry.h"
 #include "lane.h"
+#include "recording.h"
 #include <opencv2/highgui.hpp>
 #include <opencv2/imgproc.hpp>
 #include <opencv2/videoio.hpp>
@@ -92,7 +93,6 @@ struct VideoSource {
         if (!stream.isOpened() || !std::isfinite(fps) || fps <= 0)
             throw std::runtime_error("Cannot open video or determine frame rate: " + file);
     }
-    bool next(cv::Mat& image) { return stream.read(image); }
 };
 
 void draw(cv::Mat& frame, const lane::Result& r, int index, double ms, int y) {
@@ -135,7 +135,7 @@ int run(Options o) {
     while (!o.limit || count < o.limit) {
         auto cpuStart = o.metrics.empty() ? 0 : std::clock();
         auto tick = Clock::now();
-        if (!video.next(frame)) break;
+        if (!recording::read(video.stream, frame, count)) break;
         double decode = lane::elapsed(tick);
         auto result = detector->detect(frame);
         lane::Observation g;
@@ -161,10 +161,16 @@ int run(Options o) {
         }
         if (!o.output.empty()) {
             auto before = Clock::now();
+            // MPEG-4 writers can silently crop odd dimensions. Pad only the
+            // annotated output, leaving source coordinates and metrics intact.
+            cv::Mat encoded = frame;
+            if (frame.rows % 2 || frame.cols % 2)
+                cv::copyMakeBorder(frame, encoded, 0, frame.rows % 2, 0, frame.cols % 2,
+                                   cv::BORDER_REPLICATE);
             if (!count && !writer.open(o.output, cv::VideoWriter::fourcc('m','p','4','v'),
-                                       video.fps, frame.size()))
+                                       video.fps, encoded.size()))
                 throw std::runtime_error("Cannot open MP4 writer");
-            writer.write(frame);
+            writer.write(encoded);
             writeMs = lane::elapsed(before);
         }
         if (!o.metrics.empty()) {
