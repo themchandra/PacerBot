@@ -100,7 +100,7 @@ function Player({ clip, method, host }) {
   const [view, setView] = useState('Overlay')
   const [pos, setPos] = useState(0)
   const [display, setDisplay] = useState(null)
-  const shown = display?.method === method ? display.pos : null
+  const shown = display?.method === method && display.view === view ? display.pos : null
   const deadline = useRef(0)
   const [playing, setPlaying] = useState(false)
   const [rate, setRate] = useState(1)
@@ -120,18 +120,16 @@ function Player({ clip, method, host }) {
     setFailed(false)
     Promise.all([
       image(base + pos + '.jpg'),
-      image(base + method + '-' + pos + '.png'),
+      view === 'Original' ? null : image(base + method + '-' + pos + '.png'),
     ])
       .then(([original, mask]) => {
         if (!current) return
         paint(canvas.current, original, mask, view, rows[pos])
-        setDisplay({ pos, method })
+        setDisplay({ pos, method, view })
         if (pos < last) {
-          for (const path of [
-            pos + 1 + '.jpg',
-            method + '-' + (pos + 1) + '.png',
-          ])
-            image(base + path).catch(() => {})
+          image(base + (pos + 1) + '.jpg').catch(() => {})
+          if (view !== 'Original')
+            image(base + method + '-' + (pos + 1) + '.png').catch(() => {})
         }
       })
       .catch(() => {
@@ -189,7 +187,11 @@ function Player({ clip, method, host }) {
         <div className="screen">
           <canvas ref={canvas} aria-label="Recorded track frame" hidden={!r} />
           {failed && (
-            <p role="alert">Frame unavailable. Seek to another frame.</p>
+            <p role="alert">
+              {view === 'Original'
+                ? 'Frame unavailable. Seek to another frame.'
+                : 'Frame or mask unavailable. Try Original or another frame.'}
+            </p>
           )}
         </div>
         <div className="caption">

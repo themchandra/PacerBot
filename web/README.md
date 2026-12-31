@@ -95,52 +95,78 @@ Open the Perception tab or append `/#perception` to the simulator URL.
 Switching views does not pause a simulated run. Replay only reads local
 files. There is no connection from lane estimates to control commands.
 
-Replay generation depends on lane_debug from branch
-`7-linux---camera-line-detection`. Until that branch lands, build it in
-its own checkout and pass `--binary /path/to/lane_debug` to prepare_replay.py.
-The web app can also serve existing exports without building the binary.
+### Build and export
 
-Once both changes are available, build the perception targets using OpenCV
-with imgcodecs and FFmpeg, the ONNX Runtime SDK, Python 3.9+ and ffprobe.
-With the local Mac SDK already in place, run from the repository root:
+Complete **First build** above. If you already built the dashboard for #37,
+run `npm --prefix web/frontend run build` again to include the replay tab.
+Install ffprobe (part of FFmpeg) and the [perception dependencies](../linux/perception/README.md),
+including a C++20 compiler, OpenCV with MP4 and image codec support and the
+ONNX Runtime CPU SDK. Replace the SDK path with the directory containing
+`include/` and `lib/`. The SDK is required even when you skip model inference.
+
+From the repository root, put your MP4s directly in
+`ml/data_collection/captures` and run the following commands.
 
 ```sh
 cmake -S linux/perception -B linux/build/replay -DCMAKE_BUILD_TYPE=Release \
-  -DONNXRUNTIME_ROOT="$PWD/linux/build/replay/sdk"
-cmake --build linux/build/replay --target lane_debug --parallel 1
+  -DONNXRUNTIME_ROOT=/path/to/onnxruntime
+cmake --build linux/build/replay --target lane_debug --parallel 2
 python3 web/prepare_replay.py
 python3 web/test_replay.py
-npm --prefix web/frontend run build
 web/api/venv/bin/python web/simulate.py
 ```
 
-The exporter selects the five December track clips listed in
-`web/prepare_replay.py` from `ml/data_collection/captures`. It checks
-each decoded frame against the source presentation timestamp list before
-publishing the whole batch to ignored `web/build/replays`. Budget about
-50 MiB for these clips. Pass --binary or --source for other build or source
-locations. For a fresh run specify --output with a new path. Set
-PACERBOT_REPLAY_DIR to the same directory for the simulator and tests.
-Serve only the generated replay folder. The HTTP server never needs the
-repository or the original recordings exposed as static files.
+The exporter reads every MP4 in filename order, skips subdirectories and
+publishes the complete batch to `web/build/replays`. Choose a new output
+directory for each batch. If you have recordings elsewhere or want to
+compare a trained binary-logit ONNX model, use this example instead.
+Replace the source and model paths. Omit `--model` for the two baselines.
 
-The viewer pairs a JPEG preview with a lossless PNG mask and measurements
-by frame number. Playback uses the recorded timing and slows down if the
-connection cannot keep up. Step, scrub or jump to the next candidate fit.
-Download the CSV for zero-based frame numbers (the UI starts at 1).
-Gold marks detector responses, white the image center, lime a candidate
-boundary pair and its midpoint. The offset is normalized to half the frame
-width, positive right. Heading is in image space. Missing fits have blank
-geometry. The weak-fit warning below 25% is a display heuristic.
+```sh
+clips=/path/to/recordings
+out="$PWD/web/build/track-session"
+python3 web/prepare_replay.py --source "$clips" --output "$out" --model /path/to/paint.onnx
+python3 web/test_replay.py --source "$clips" --output "$out"
+PACERBOT_REPLAY_DIR="$out" web/api/venv/bin/python web/simulate.py
+```
 
-HSV uses the existing baseline. Experimental local contrast emphasizes
-bright narrow ridges and samples 96 rows instead of 32. Compare the full
-pipelines, not detector accuracy. Neither method runs a neural network.
-The optional --model accepts trained binary-logit ONNX weights matching the
-perception preprocessing contract. No weights are bundled.
+Use `--binary` if you built `lane_debug` elsewhere. Allow at least 1 GiB of
+free space before export. The 3,400-frame December 29 batch with three
+detectors used about 203 MiB. The test checks clip names, source timestamps,
+CSV measurements and SHA-256 checksums for every preview and mask. Rebuild
+older exports in a fresh directory if the test reports missing `images.json`.
 
-Throughput uses mean decode + detector + geometry time for each pipeline,
-excluding image writes and browser playback. ONNX inference is part of
-detector time. Linux host readings are current thermal zone 0 and system
-memory used (total minus available), sampled every three seconds. All other
-metrics are from offline replay.
+### Inspect a recording
+
+1. Open http://127.0.0.1:8000/#perception and select a **Recording**.
+2. Pick a **Detector**. Compare local contrast and HSV on the same frame.
+   The model filename appears as a third option if you supplied weights.
+3. Switch between **Original**, **Mask** and **Overlay**. Gold marks detector
+   responses, white marks the image center and lime marks a candidate pair
+   and its midpoint. Original works even if a mask is missing.
+4. Press **Play**, scrub, step a frame or choose **Next fit** to inspect a
+   candidate. Playback follows recorded timestamps and may slow down if
+   the connection cannot keep up.
+5. Use **Download frame metrics** for the selected clip. Frame 1 in the
+   viewer corresponds to frame 0 in the CSV. Press Ctrl+C to stop the server.
+
+If no recordings appear, check that the replay directory contains
+`index.json` and restart the launcher with that directory. For Radxa playback
+you can copy just the generated batch alongside the simulator setup above.
+Only point `PACERBOT_REPLAY_DIR` at an export directory. The server makes
+its contents available to the browser.
+
+### Read the measurements
+
+Offset is normalized to half the frame width and positive to the right.
+Heading is in image space. Missing fits leave geometry fields blank.
+Confidence describes geometric consistency. The weak-fit warning below
+25% is a display heuristic. Shadows can produce convincing false positives,
+so a fit alone cannot establish steering accuracy.
+
+Local contrast emphasizes bright narrow ridges and samples 96 rows.
+HSV and ONNX sample 32. Throughput uses mean decode + detector + geometry
+time for each pipeline, excluding image writes and browser playback.
+ONNX inference is included in detector time. Linux host readings show
+current thermal zone 0 and system memory used (total minus available)
+every three seconds. All other metrics come from offline replay.
