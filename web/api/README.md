@@ -9,6 +9,13 @@ web/api/venv/bin/python web/api/main.py. The standalone API defaults to
 the older Python mock for UI development. The combined launcher always
 uses the C++ simulator.
 
+Before sending each command, the API asks the configured endpoint for
+`health` and requires `mode=simulation`. The command uses a second connection
+because the simulator accepts one request per connection. The client checks
+that the socket file still has the same device and inode before writing.
+This guards against accidental misconfiguration. It does not authenticate
+a service. Keep the socket in a private directory.
+
 | HTTP | IPC method | Params |
 |---|---|---|
 | GET /health | health | {} |
@@ -35,3 +42,8 @@ The simulator accepts 1–30 km/h (60:00–2:00 min/km). A refused transition
 returns {"ok":false,"code":"conflict","error":"Set a target pace first."}
 and HTTP 409. HTTP validation failures return 422. Lost connectivity
 returns 503. Invalid telemetry fields return 502. No automatic mock fallback.
+
+Pace requests reject duplicate keys, non-finite numbers and values outside
+1–30 km/h. Telemetry requires numeric values without string or boolean
+coercion. Simulator replies must include nonnegative elapsed time and
+distance. The optional Python mock omits these counters.

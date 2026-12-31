@@ -1,9 +1,11 @@
 """HTTP adapter for the local PacerBot simulator."""
+import json
+import math
 import os
 from pathlib import Path
 
 from dotenv import load_dotenv
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import ValidationError
@@ -36,7 +38,29 @@ async def controller_error(request: Request, exc: RobotControllerClientError):
     return JSONResponse({"detail": "Simulator unavailable"}, status_code=503)
 
 
-@app.post("/api/pace/set")
+async def check_pace_json(request: Request):
+    # FastAPI's decoded dict loses duplicate keys. Check the original body
+    # before model validation, which can echo non-finite values in a 422 reply.
+    def unique_keys(pairs):
+        obj = dict(pairs)
+        if len(obj) != len(pairs):
+            raise ValueError("Duplicate key")
+        return obj
+
+    def finite_number(text):
+        value = float(text)
+        if not math.isfinite(value):
+            raise ValueError("Non-finite number")
+        return value
+
+    try:
+        json.loads(await request.body(), object_pairs_hook=unique_keys,
+                   parse_constant=finite_number, parse_float=finite_number)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail="Invalid pace JSON") from exc
+
+
+@app.post("/api/pace/set", dependencies=[Depends(check_pace_json)])
 async def set_pace(request: PaceRequest) -> APIResponse:
     await controller.set_pace(request.pace_kmh)
     return APIResponse(success=True, message="Pace updated", data={"pace_kmh": request.pace_kmh})
