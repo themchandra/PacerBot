@@ -2,7 +2,7 @@
 Thin IPC client used by FastAPI to communicate with the RobotController.
 
 Responsibilities:
-- Send JSON-RPC requests over a Unix Domain Socket.
+- Send newline-delimited JSON requests over a Unix Domain Socket.
 - Validate the controller response.
 - Convert transport/protocol errors into RobotControllerClientError.
 
@@ -22,13 +22,17 @@ class RobotControllerClientError(Exception):
     """Raised when the RobotController RPC call fails."""
 
 
+class ControllerRejected(RobotControllerClientError):
+    """The controller received the command but refused the transition."""
+
+
 class RobotControllerClient:
     """
     Thin IPC client used by the FastAPI backend to communicate with the
     RobotController service.
 
     Responsibilities:
-    - Send JSON-RPC requests over a Unix Domain Socket (UDS).
+    - Send newline-delimited JSON requests over a Unix Domain Socket (UDS).
     - Validate the controller's response format.
     - Convert transport and protocol errors into RobotControllerClientError.
 
@@ -40,7 +44,7 @@ class RobotControllerClient:
     def __init__(self) -> None:
         self.socket_path = os.getenv(
             "ROBOT_CONTROLLER_SOCKET",
-            "/tmp/pacerbot-controller.sock",
+            os.path.expanduser("~/.pacerbot-sim/controller.sock"),
         )
         self.timeout_s = float(
             os.getenv("ROBOT_CONTROLLER_TIMEOUT_S", "1.5")
@@ -56,11 +60,19 @@ class RobotControllerClient:
             "params": params or {},
         }
 
+        # The simulator handles one request per connection. Check its mode
+        # before each command and refuse a socket replaced between connections.
+        endpoint = None
         try:
+            if method not in ("health", "get_telemetry"):
+                endpoint = os.stat(self.socket_path)
+                await self.get_health()
             reader, writer = await asyncio.wait_for(
-                asyncio.open_unix_connection(self.socket_path),
+                asyncio.open_unix_connection(self.socket_path, limit=8192),
                 timeout=self.timeout_s,
             )
+        except RobotControllerClientError:
+            raise
         except Exception as exc:
             raise RobotControllerClientError(
                 f"Failed to connect to RobotController at "
@@ -68,6 +80,8 @@ class RobotControllerClient:
             ) from exc
 
         try:
+            if endpoint is not None and not os.path.samestat(endpoint, os.stat(self.socket_path)):
+                raise RobotControllerClientError("Simulator socket changed")
             writer.write(
                 (json.dumps(request) + "\n").encode("utf-8")
             )
@@ -104,7 +118,10 @@ class RobotControllerClient:
             ) from exc
         finally:
             writer.close()
-            await writer.wait_closed()
+            try:
+                await asyncio.wait_for(writer.wait_closed(), self.timeout_s)
+            except (OSError, asyncio.TimeoutError):
+                pass
 
         if not isinstance(response, dict):
             raise RobotControllerClientError(
@@ -112,6 +129,8 @@ class RobotControllerClient:
             )
 
         if response.get("ok") is False:
+            if response.get("code") == "conflict":
+                raise ControllerRejected(str(response.get("error", "Command rejected")))
             raise RobotControllerClientError(
                 str(response.get("error", "Unknown controller error"))
             )
@@ -133,6 +152,8 @@ class RobotControllerClient:
                 "RobotController result must be a JSON object"
             )
 
+        if result.get("mode") != "simulation":
+            raise RobotControllerClientError("Expected simulation endpoint")
         return result
 
     async def set_pace(
@@ -172,13 +193,17 @@ class MockRobotControllerClient:
     def __init__(self) -> None:
         self._running = False
         self._pace_kmh = 10.0
-        self._start_time = time.time()
+        self._latched = False
 
     async def set_pace(self, pace_kmh: float) -> dict[str, Any]:
+        if self._latched:
+            raise ControllerRejected("Mock emergency stop latched")
         self._pace_kmh = pace_kmh
         return {}
 
     async def start(self) -> dict[str, Any]:
+        if self._latched:
+            raise ControllerRejected("Mock emergency stop latched")
         self._running = True
         return {}
 
@@ -187,6 +212,7 @@ class MockRobotControllerClient:
         return {}
 
     async def estop(self) -> dict[str, Any]:
+        self._latched = True
         self._running = False
         return {}
 
@@ -200,7 +226,8 @@ class MockRobotControllerClient:
             "current_speed": current_speed,
             "target_speed": self._pace_kmh,
             "speed_error": speed_error,
-            "state": "running" if self._running else "idle",
+            "mode": "mock",
+            "state": "emergency_stop" if self._latched else ("running" if self._running else "ready"),
         }
 
     async def get_health(self) -> dict[str, Any]:

@@ -1,68 +1,49 @@
-# PacerBot Control API
+# Simulator IPC and HTTP
 
-Minimal FastAPI backend that exposes an HTTP API for the PacerBot frontend. The API forwards control requests to the Linux RobotController service over a Unix Domain Socket using a lightweight JSON-RPC protocol.
+[Start the full simulator](../README.md). For separate processes create a
+private directory with mktemp -d, export ROBOT_CONTROLLER_SOCKET pointing
+to a new socket inside it, then run build/simulation/pacerbot_sim with that
+path as its sole argument. Start the API in the same environment using
+web/api/venv/bin/python web/api/main.py. The standalone API defaults to
+~/.pacerbot-sim/controller.sock. USE_MOCK_TELEMETRY=true explicitly selects
+the older Python mock for UI development. The combined launcher always
+uses the C++ simulator.
 
-The FastAPI service is intentionally thin. It validates HTTP requests, forwards RPC commands to the RobotController, and returns responses to the frontend. Robot state, control logic, and hardware communication are owned by the RobotController service.
+Before sending each command, the API asks the configured endpoint for
+`health` and requires `mode=simulation`. The command uses a second connection
+because the simulator accepts one request per connection. The client checks
+that the socket file still has the same device and inode before writing.
+This guards against accidental misconfiguration. It does not authenticate
+a service. Keep the socket in a private directory.
 
-## Files
+| HTTP | IPC method | Params |
+|---|---|---|
+| GET /health | health | {} |
+| GET /api/telemetry | get_telemetry | {} |
+| POST /api/pace/set | set_pace | {"pace_kmh":12} |
+| POST /api/control/start | start | {} |
+| POST /api/control/stop | stop | {} |
+| POST /api/control/estop | estop | {} |
 
-- main.py - FastAPI application and HTTP routes
-- controller_client.py - Unix Domain Socket JSON-RPC client
-- models.py - Pydantic request and response models
-- run_api.sh - Convenience script to start the server
+Each Unix stream connection carries one UTF-8 JSON line in each direction.
+The server bounds requests to 4096 bytes excluding newline, 32 simultaneous
+clients and a one-second connection lifetime. State changes execute serially.
+The default Python timeout is 1.5 seconds per I/O operation.
 
-## Architecture
-
-```text
-React Frontend
-        │ HTTP
-        ▼
-FastAPI API
-        │
-        ▼
-controller_client.py
-        │ Unix Domain Socket (JSON-RPC)
-        ▼
-RobotController (C++)
-        │ UART
-        ▼
-STM32
+```json
+{"method":"set_pace","params":{"pace_kmh":12}}
+{"ok":true,"result":{"mode":"simulation","state":"ready","timestamp_ms":1234567890000,"current_speed":0,"target_speed":12,"speed_error":-12,"elapsed_s":0,"distance_m":0}}
 ```
 
-## Endpoints
+Commands return a snapshot over IPC. HTTP commands acknowledge success
+and the dashboard polls telemetry for confirmed state. Speeds are km/h,
+speed_error is current minus target, timestamp_ms is Unix milliseconds.
+The simulator accepts 1–30 km/h (60:00–2:00 min/km). A refused transition
+returns {"ok":false,"code":"conflict","error":"Set a target pace first."}
+and HTTP 409. HTTP validation failures return 422. Lost connectivity
+returns 503. Invalid telemetry fields return 502. No automatic mock fallback.
 
-- GET /health - Check communication with the RobotController
-- POST /api/pace/set - Update the robot target pace
-- POST /api/control/start - Start the robot
-- POST /api/control/stop - Stop the robot
-- POST /api/control/estop - Trigger an emergency stop
-- GET /api/telemetry - Retrieve the latest telemetry
-
-## Run
-
-```bash
-cd web/api
-./run_api.sh
-```
-
-The default port is `8000`. You can override it with `API_PORT`:
-
-```bash
-API_PORT=8000 ./run_api.sh
-```
-
-## Test
-
-```bash
-curl http://localhost:8000/health
-
-curl -X POST http://localhost:8000/api/pace/set \
-  -H "Content-Type: application/json" \
-  -d '{"pace_kmh": 12.5}'
-
-curl -X POST http://localhost:8000/api/control/start
-
-curl http://localhost:8000/api/telemetry
-```
-
-If you want to inspect the API by hand, open `http://localhost:8000/docs`.
+Pace requests reject duplicate keys, non-finite numbers and values outside
+1–30 km/h. Telemetry requires numeric values without string or boolean
+coercion. Simulator replies must include nonnegative elapsed time and
+distance. The optional Python mock omits these counters.
