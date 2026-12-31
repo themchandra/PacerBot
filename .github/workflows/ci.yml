@@ -1,4 +1,4 @@
-name: PacerBot CI
+name: STM32 Firmware Check
 
 on:
   pull_request:
