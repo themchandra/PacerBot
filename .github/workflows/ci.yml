@@ -1,9 +1,9 @@
-name: PacerBot CI
+name: STM32 Firmware Check
 
 on:
   pull_request:
   push:
-    branches: ['**']
+    branches: [main]
   workflow_dispatch:
 
 permissions:
