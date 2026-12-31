@@ -17,17 +17,18 @@ int main(int argc, char **argv) {
   std::signal(SIGPIPE, SIG_IGN);
   try {
     Simulation sim;
-    ControllerServer server;
-    server.run(
-        argv[1],
-        [&](const std::string &input) {
-          try {
-            return sim.handle(input);
-          } catch (const std::exception &) {
-            return std::string(R"({"ok":false,"error":"Invalid request"})");
-          }
-        },
-        stopping);
+    ControllerServer server(argv[1], [&sim](const std::string &input) {
+      try {
+        return sim.handle(input);
+      } catch (const std::exception &) {
+        return std::string(R"({"ok":false,"error":"Invalid request"})");
+      }
+    });
+
+    if (!server.start())
+      return 1;
+    server.run(stopping);
+    server.stop();
   } catch (const std::exception &e) {
     std::cerr << e.what() << '\n';
     return 1;
