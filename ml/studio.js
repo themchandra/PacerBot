@@ -18,6 +18,16 @@ async function request(url, options) {
   return response;
 }
 
+function splitLabel(split) {
+  switch (split) {
+    case "train": return "TRAINING CLIP";
+    case "val": return "VALIDATION CLIP";
+    case "test": return "TEST CLIP";
+    case "unassigned": return "UNASSIGNED";
+    default: return "UNKNOWN SPLIT";
+  }
+}
+
 function summary() {
   const n = frames.filter(f=>f.status==="approved").length;
   $("progress").textContent = n+" of "+frames.length+" approved";
@@ -101,7 +111,7 @@ async function openFrame(i, approval) {
     undo = []; redo = []; anchor = null;
     for(const k in fields) $(k).value=f[k];
     $("info").textContent = f.width+" × "+f.height+"   ·   Frame "+f.frame_number;
-    $("split").textContent = f.split==="val" ? "VALIDATION CLIP" : "TRAINING CLIP";
+    $("split").textContent = splitLabel(f.split);
     $("status").textContent = {approved:"Approved",draft:"Draft saved",new:"Unlabeled"}[f.status];
     $("error").textContent = "";
     summary(); render(); showMask(true);

@@ -190,6 +190,19 @@ Use --device cpu or cuda as appropriate. New run directories only; retain
 config, manifest, environment versions and approved masks together. Resume
 restores model, optimizer, scheduler, history and epoch-derived seeds;
 device kernels may not be bitwise deterministic. Do not edit data mid-run.
+
+Before training, each split must still contain both paint and background
+after masks are resized to model resolution. If thin markings disappear,
+inspect the labels and choose a suitable input resolution before training.
+Individual frames may still be reviewed negatives.
+
+Each checkpoint records a fingerprint of the image IDs, dimensions,
+decoded image and mask contents, and split assignments. Resume and evaluation
+require the same frozen dataset, including any reserved test split. If the
+fingerprint differs, restore the original snapshot or start a new run.
+Older checkpoints without a fingerprint still support ONNX export but
+cannot be resumed or evaluated with this version.
+
 AdamW, LR .001 cosine decay, batch 8, up to 60 epochs, patience 10, best
 validation foreground IoU. Weighted BCE (positive factor 3) plus smoothed
 soft Dice over valid pixels. Empty truth still penalizes false positives;

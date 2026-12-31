@@ -1,5 +1,6 @@
 """Train, resume or evaluate a frozen run. Paths relative to the supplied dataset."""
 import argparse
+import hashlib
 import json
 from pathlib import Path
 
@@ -14,6 +15,26 @@ from metrics import counts, preview, scores
 from model import create
 from prepare import save
 from review import audit, image, mask
+
+
+def resize_mask(y, config):
+    return cv.resize(y, (config["width"], config["height"]), interpolation=cv.INTER_NEAREST)
+
+
+def dataset_digest(root, rows, config):
+    """Bind a run to the audited images, labels and split assignments."""
+    entries = []
+    classes = {}
+    for uid, row in sorted(rows.items()):
+        split = row["split"]
+        y = mask(root / row["annotation_path"], (row["height"], row["width"]))
+        entries.append((uid, row["sha256"], row["height"], row["width"],
+                        hashlib.sha256(y).hexdigest(), split))
+        classes.setdefault(split, set()).update(np.unique(resize_mask(y, config)))
+    for split, labels in classes.items():
+        if not {0, 1}.issubset(labels):
+            raise ValueError(f"{split} needs both background and paint after resizing")
+    return hashlib.sha256(json.dumps(entries).encode()).hexdigest()
 
 
 class Frames(Dataset):
@@ -33,7 +54,7 @@ class Frames(Dataset):
         x = image(self.root,r)
         y = mask(self.root/r["annotation_path"],x.shape[:2])
         x = cv.resize(x,size)
-        y = cv.resize(y,size,interpolation=cv.INTER_NEAREST)
+        y = resize_mask(y, self.c)
         if self.training:
             x,y = augment(x,y,self.c,self.rng)
         rgb = cv.cvtColor(x,cv.COLOR_BGR2RGB).transpose(2,0,1).astype(np.float32)/255
@@ -87,6 +108,10 @@ def main():
     c = state["config"] if state else json.loads(a.config.read_text())
     rows = json.loads((a.root/"manifest.json").read_text())
     audit(a.root,rows,["recording_session","group"],strict=True)
+    digest = dataset_digest(a.root, rows, c)
+    if state is not None and state.get("dataset_digest") != digest:
+        raise ValueError("Cannot verify the frozen dataset against this checkpoint. "
+                         "Restore the original dataset or start a new run.")
     net = create(c)
     if state:
         net.load_state_dict(state["model"])
@@ -129,7 +154,7 @@ def main():
         improved = metrics["iou"] > best
         best = max(best,metrics["iou"])
         stale = 0 if improved else stale+1
-        checkpoint = dict(config=c,model=net.state_dict(),optimizer=opt.state_dict(),
+        checkpoint = dict(config=c,dataset_digest=digest,model=net.state_dict(),optimizer=opt.state_dict(),
                           scheduler=scheduler.state_dict(),history=history,best=best,stale=stale)
         for name in (["best","last"] if improved else ["last"]):
             tmp = a.run/(name+".tmp")

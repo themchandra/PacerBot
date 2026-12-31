@@ -37,7 +37,7 @@ Use the editor as the only writer. Do not mix CLI review edits into an open sess
 
 Choose a mix of clips, including paint examples in both splits. The command
 freezes only approved pairs in a fresh runs/pilot-*/dataset, audits the split
-and requires both classes in each split. It uses the existing 320×240
+and requires both classes in each split before and after resizing. It uses the existing 320×240
 PaintNet (11,986 parameters), paired augmentations, weighted BCE + Dice,
 early stopping and the Apple GPU when available. Pass --device cpu for CPU.
 See config.json for hyperparameters. The selection metric is validation IoU.
@@ -61,8 +61,7 @@ web/prepare_replay.py under ml/data_collection/captures.
     python3.11 -m venv ml/.venv
     ml/.venv/bin/python -m pip install -r ml/requirements-mac.txt
     ml/.venv/bin/python ml/pilot.py extract
-    ml/.venv/bin/python ml/test_phase2.py
-    ml/.venv/bin/python ml/test_studio.py
+    ml/.venv/bin/python -m unittest discover -s ml -v
 
 Extraction selects diverse frames in temporal bins with source timestamps.
 It refuses an existing dataset. To manage a separate version pass
