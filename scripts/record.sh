@@ -1,2 +1,2 @@
 #!/usr/bin/env bash
-exec python "$(dirname "$0")/ml/data_collection/capture.py" video --continuous "$@"
+exec python3 "$(dirname "$0")/../ml/data_collection/capture.py" video --continuous "$@"
