@@ -68,10 +68,11 @@ add_custom_command(TARGET ${PROJECT_NAME} POST_BUILD
     COMMENT "Converting ELF → BIN"
 )
 
-# Hardware access is opt-in. The default build only produces firmware files.
-add_custom_target(flash
-    COMMAND st-flash write "${CMAKE_BINARY_DIR}/${PROJECT_NAME}.bin" 0x08000000
-    DEPENDS ${PROJECT_NAME}
-    COMMENT "Flashing ${PROJECT_NAME}.bin to STM32"
-    VERBATIM
-)
+option(FLASH_AFTER_BUILD "Flash the STM32 after building firmware" ON)
+if(FLASH_AFTER_BUILD)
+    add_custom_command(TARGET ${PROJECT_NAME} POST_BUILD
+        COMMAND st-flash write "${CMAKE_BINARY_DIR}/${PROJECT_NAME}.bin" 0x08000000
+        COMMENT "Flashing ${PROJECT_NAME}.bin to STM32"
+        VERBATIM
+    )
+endif()

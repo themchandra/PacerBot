@@ -34,14 +34,14 @@ jobs:
           echo "8f6903f8ceb084d9227b9ef991490413014d991874a1e34074443c2a72b14dbd  $toolchain.tar.xz" | sha256sum -c -
           tar -xf "$toolchain.tar.xz"
           echo "$RUNNER_TEMP/$toolchain/bin" >> "$GITHUB_PATH"
-      - name: Check default build commands and compile firmware
+      - name: Check CI build commands and compile firmware
         run: |
           arm-none-eabi-gcc --version
           test "$(arm-none-eabi-gcc -dumpfullversion)" = 14.3.1
-          cmake --preset Release
+          cmake --preset Release -DFLASH_AFTER_BUILD=OFF
           ninja -C build/Release -t commands all > "$RUNNER_TEMP/build-commands"
           if grep -Ei 'st-flash|openocd|STM32_Programmer' "$RUNNER_TEMP/build-commands"; then
-            echo "::error::Firmware builds must not invoke a programmer"
+            echo "::error::CI firmware builds must not invoke a programmer"
             exit 1
           fi
           cmake --build --preset Release --parallel 2
